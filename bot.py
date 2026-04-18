@@ -144,15 +144,27 @@ class TradingBot:
             return
 
         # Funding hard filter (abs > %0.15 -> islem yapma)
+        # OVERRIDE: Scanner + funding raporu ayni contrarian yonde ise atlanir.
+        #   side=BUY  + fr<0 (kalabalik SHORT) -> contrarian LONG onaylanir
+        #   side=SELL + fr>0 (kalabalik LONG)  -> contrarian SHORT onaylanir
         try:
             fr = self.binance.get_funding_rate(symbol)
             if self.rules.is_funding_blocked(fr):
-                logger.warning(
-                    f"{symbol} FUNDING BLOCKED: %{fr*100:+.4f} > "
-                    f"%{self.rules.funding_threshold*100:.3f}. "
-                    f"{self.rules.blacklist_reason}"
+                contrarian_match = (
+                    (side == "BUY" and fr < 0) or (side == "SELL" and fr > 0)
                 )
-                return
+                if contrarian_match:
+                    logger.info(
+                        f"{symbol} FUNDING OVERRIDE: %{fr*100:+.4f} "
+                        f"{side} contrarian (scanner+funding ayni yon)"
+                    )
+                else:
+                    logger.warning(
+                        f"{symbol} FUNDING BLOCKED: %{fr*100:+.4f} > "
+                        f"%{self.rules.funding_threshold*100:.3f}. "
+                        f"{self.rules.blacklist_reason}"
+                    )
+                    return
         except Exception as e:
             logger.debug(f"Funding kontrolu atlandi ({symbol}): {e}")
 
@@ -216,8 +228,8 @@ class TradingBot:
                             f"DIVERGENCE: 5m-1m RSI fark {rsi_5m-rsi_1m:.0f}"
                         )
                         return
-                    # 1m RSI slope negatifse = giris yorgun
-                    if slope_1m < -2:
+                    # 1m RSI slope cok negatifse = giris yorgun
+                    if slope_1m < -3.5:
                         logger.warning(
                             f"{symbol} RSI SLOPE ZAYIF: 1m slope:{slope_1m:.1f}. "
                             f"LONG iptal."
@@ -239,7 +251,7 @@ class TradingBot:
                             f"DIVERGENCE: 1m-5m RSI fark {rsi_1m-rsi_5m:.0f}"
                         )
                         return
-                    if slope_1m > 2:
+                    if slope_1m > 3.5:
                         logger.warning(
                             f"{symbol} RSI SLOPE POZITIF: 1m slope:{slope_1m:.1f} "
                             f"(bounce). SHORT iptal."
@@ -370,31 +382,54 @@ class TradingBot:
         stop_info = self.risk.get_adaptive_stop_loss(df, current_price, side)
 
         # RR (Risk/Reward) kontrolu: minimum 1:2
-        # Potansiyel reward = son 20 mumun direnc/destek seviyesine mesafe
+        # Reward = max(son 50 mumun resistance/support mesafesi, 1.5 x ATR)
+        # (20 mum tepesi genelde giris fiyatina yakin -> reward suni kucuk cikar)
         try:
             stop_distance = abs(current_price - stop_info["stop_price"])
+            atr_val = float(df["atr"].iloc[-1]) if "atr" in df.columns else 0.0
+            atr_target = 1.5 * atr_val
             if side == "BUY":
-                # LONG icin direnc: son 20 mumun en yuksegi
-                resistance = float(df["high"].tail(20).max())
-                potential_reward = resistance - current_price
+                resistance_50 = float(df["high"].tail(50).max())
+                structural_reward = resistance_50 - current_price
+                potential_reward = max(structural_reward, atr_target)
             else:
-                # SHORT icin destek: son 20 mumun en dusugu
-                support = float(df["low"].tail(20).min())
-                potential_reward = current_price - support
+                support_50 = float(df["low"].tail(50).min())
+                structural_reward = current_price - support_50
+                potential_reward = max(structural_reward, atr_target)
 
             rr = potential_reward / stop_distance if stop_distance > 0 else 0
-            if rr < 2.0:
+            # MIN_RR: normal 1.5, contrarian override (skor>=70 + funding zit yon) 1.0
+            scanner_score = 0
+            scanner_fr = 0.0
+            if coin_profile is not None:
+                scanner_fr = getattr(coin_profile, "funding_rate", 0.0) or 0.0
+                scanner_score = (getattr(coin_profile, "long_score", 0) if side == "BUY"
+                                 else getattr(coin_profile, "short_score", 0))
+            rr_contrarian = (
+                scanner_score >= 70 and (
+                    (side == "BUY" and scanner_fr < 0) or
+                    (side == "SELL" and scanner_fr > 0)
+                )
+            )
+            min_rr = 1.0 if rr_contrarian else 1.5
+            if rr < min_rr:
                 logger.warning(
-                    f"{symbol} RR YETERSIZ: {rr:.2f} < 2.0 "
+                    f"{symbol} RR YETERSIZ: {rr:.2f} < {min_rr} "
                     f"(stop_dist:{stop_distance:.6f}, reward:{potential_reward:.6f}). "
                     f"{side} iptal."
                 )
                 self.journal.record_rejected(
                     symbol, {"score": score.get("score", 0), "components": {}},
-                    f"RR {rr:.2f} < 2.0 (yetersiz reward)"
+                    f"RR {rr:.2f} < {min_rr} (yetersiz reward)"
                 )
                 return
-            logger.info(f"{symbol} RR: {rr:.2f} (>= 2.0 OK)")
+            if rr_contrarian and rr < 1.5:
+                logger.info(
+                    f"{symbol} RR OVERRIDE: {rr:.2f} kabul "
+                    f"(skor {scanner_score} + contrarian F:%{scanner_fr*100:+.3f})"
+                )
+            else:
+                logger.info(f"{symbol} RR: {rr:.2f} (>= {min_rr} OK)")
         except Exception as e:
             logger.debug(f"RR hesabi atlandi ({symbol}): {e}")
 
@@ -624,8 +659,8 @@ class TradingBot:
                     + summary.get("strong_sell", [])
                 )
 
-                # MIN SKOR 70 (sadece guclu adaylar) + TOP 5 ranking
-                MIN_SCORE = 70
+                # MIN SKOR 65 + TOP 5 ranking
+                MIN_SCORE = 65
                 MAX_NEW_TRADES_PER_SCAN = 5
 
                 candidates = []  # (side, coin, score)
@@ -687,12 +722,27 @@ class TradingBot:
                         break
 
                     # RVOL min filtresi (1.5x - gercek hacim sarti)
-                    if coin.rvol < 1.5:
+                    # OVERRIDE: skor >=70 + contrarian yon (side+funding uyumu)
+                    # varsa esik 1.5 -> 0.3. Ikili onay zaten guclu sinyal.
+                    contrarian_rvol_override = (
+                        score >= 70 and (
+                            (side == "BUY" and coin.funding_rate < 0) or
+                            (side == "SELL" and coin.funding_rate > 0)
+                        )
+                    )
+                    rvol_min = 0.3 if contrarian_rvol_override else 1.5
+                    if coin.rvol < rvol_min:
                         logger.info(
                             f"{side} atlandi ({coin.symbol}): RVOL {coin.rvol:.2f}"
-                            f" < 1.5 (hacim yetersiz)"
+                            f" < {rvol_min} (hacim yetersiz)"
                         )
                         continue
+                    if contrarian_rvol_override and coin.rvol < 1.5:
+                        logger.info(
+                            f"{side} RVOL OVERRIDE ({coin.symbol}): "
+                            f"RVOL {coin.rvol:.2f} kabul (skor {score} + "
+                            f"contrarian F:%{coin.funding_rate*100:+.3f})"
+                        )
 
                     # Funding hard filter trading_rules.json'dan gelir
                     # (process_signal icinde abs(funding) > esik kontrolu)
