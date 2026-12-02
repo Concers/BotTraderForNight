@@ -117,6 +117,96 @@ class TelegramNotifier:
             reply_markup=self.build_position_buttons(symbol),
         )
 
+    async def send_pretrade_analysis(self, data: dict):
+        """
+        Pre-trade detayli analiz raporu. Islem acilmadan hemen once gonderilir.
+        Beklenen 'data' anahtarlari:
+          symbol, side, entry, quantity, notional, margin
+          scanner_score, canslim_score, canslim_components
+          rsi_3m, rsi_5m, rsi_1m, slope_1m, rvol, rs_btc, funding
+          stop, t1, t2, stop_dist_pct, t1_pct, t2_pct
+          risk_usd, target1_usd, target2_usd
+          rr, rr_label
+          filters: list[(name, status, detail)] status: 'pass'|'margin'|'info'|'fail'
+          similar: dict (count, wins, losses, win_rate, avg_pnl_pct, avg_pnl_usd)
+          btc_sentiment, btc_mood, btc_perf_1h
+          contrarian: bool, note: str (opsiyonel)
+        """
+        d = data
+        yon = "LONG" if d["side"] == "BUY" else "SHORT"
+        emoji = "🟢" if d["side"] == "BUY" else "🔴"
+        contra_tag = " ⚡CONTRARIAN" if d.get("contrarian") else ""
+
+        icon = {"pass": "✅", "margin": "⚠️", "info": "ℹ️", "fail": "❌"}
+        filt_lines = [f"{icon.get(s, '•')} {n}: {det}"
+                      for n, s, det in d.get("filters", [])]
+        filters_block = "\n".join(filt_lines) if filt_lines else "• —"
+
+        c = d.get("canslim_components") or {}
+        canslim_line = (
+            f"C:{c.get('C', '-')} A:{c.get('A', '-')} V:{c.get('V', '-')} "
+            f"S:{c.get('S', '-')} L:{c.get('L', '-')} M:{c.get('M', '-')} "
+            f"T:{c.get('T', '-')}"
+        )
+
+        rsi_line = (
+            f"RSI 1m:{d.get('rsi_1m', 0):.0f} 3m:{d.get('rsi_3m', 0):.0f} "
+            f"5m:{d.get('rsi_5m', 0):.0f} | slope 1m:{d.get('slope_1m', 0):+.1f}"
+        )
+
+        sim = d.get("similar") or {}
+        if sim.get("count", 0) > 0:
+            sim_block = (
+                f"🔁 <b>Son 30gn benzer islem</b> ({sim['count']} adet)\n"
+                f"   ✅ {sim['wins']} | ❌ {sim['losses']} | "
+                f"WR: {sim['win_rate']}% | Ort PnL: %{sim['avg_pnl_pct']:+.2f} "
+                f"(${sim['avg_pnl_usd']:+.2f})"
+            )
+        else:
+            sim_block = "🔁 Son 30gn benzer islem: <i>yok (ilk deneme)</i>"
+
+        msg = (
+            f"{emoji} <b>{d['symbol']} {yon}</b>{contra_tag}\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"💵 Giris: <b>{d['entry']:.6f}</b>\n"
+            f"📦 Miktar: {d['quantity']:.4f} | Notional: ${d['notional']:.2f}"
+            f" | Marjin: ${d['margin']:.2f}\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"📊 <b>Skorlar</b>\n"
+            f"   Scanner {yon}: <b>{d.get('scanner_score', 0)}</b>\n"
+            f"   CANSLIM: <b>{d.get('canslim_score', 0)}/100</b>\n"
+            f"   {canslim_line}\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"📈 <b>Teknik</b>\n"
+            f"   {rsi_line}\n"
+            f"   RVOL: {d.get('rvol', 0):.2f} | RS(BTC): {d.get('rs_btc', 0):+.1f}\n"
+            f"   Funding: %{d.get('funding', 0)*100:+.4f}\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"🎯 <b>Pozisyon Planı</b>\n"
+            f"   🛡️ Stop: {d['stop']:.6f} "
+            f"(%{d.get('stop_dist_pct', 0):.2f} | -${d.get('risk_usd', 0):.2f})\n"
+            f"   🎯 T1: {d['t1']:.6f} "
+            f"(%{d.get('t1_pct', 2):.2f} | +${d.get('target1_usd', 0):.2f})\n"
+            f"   🎯 T2: {d['t2']:.6f} "
+            f"(%{d.get('t2_pct', 4):.2f} | +${d.get('target2_usd', 0):.2f})\n"
+            f"   ⚖️ RR: <b>{d.get('rr', 0):.2f}</b> ({d.get('rr_label', '-')})\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"🌍 <b>Piyasa</b>\n"
+            f"   BTC {d.get('btc_sentiment', '?')} | Mood: {d.get('btc_mood', '?')}"
+            f" | ₿ 1s %{d.get('btc_perf_1h', 0):+.2f}\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"🔍 <b>Filtreler</b>\n{filters_block}\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"{sim_block}"
+        )
+        if d.get("note"):
+            msg += f"\n━━━━━━━━━━━━━━━━━━\n📝 {d['note']}"
+
+        await self.send_message(
+            msg, category="sinyal",
+            reply_markup=self.build_position_buttons(d["symbol"]),
+        )
+
     async def send_close_report(self, symbol: str, side: str, entry_price: float,
                                  exit_price: float, reason: str):
         """Pozisyon kapanma raporu."""

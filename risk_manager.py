@@ -34,7 +34,7 @@ class ActiveTrade:
       1. T1 (%2 kar): Stop -> giris + %0.3 (breakeven, komisyon korumasi)
       2. T2 (%4 kar): Stop -> giris + %1.5 (kar kilitleme)
       3. TRAILING: T2 sonrasi her yeni zirvede stop daraltilir
-      4. GAP KORUMA: Kayip %5 gecerse acil kapat (piyasa cokusu)
+      4. GAP KORUMA: Kayip %3 gecerse acil kapat (piyasa cokusu)
     """
 
     def __init__(self, symbol: str, side: str, entry_price: float,
@@ -241,7 +241,7 @@ class RiskManager:
           1. T1 (%2 kar): Stop -> giris + %0.3 (breakeven)
           2. T2 (%4 kar): Stop -> giris + %1.5 (kar kilitleme)
           3. TRAILING: T2 sonrasi kademeli daraltma
-          4. GAP KORUMA: %-5 acil kapatma (piyasa cokusu)
+          4. GAP KORUMA: %-3 acil kapatma (piyasa cokusu)
         """
         trade = self.active_trades.get(symbol)
         if not trade:
@@ -262,9 +262,9 @@ class RiskManager:
             trade.highest_profit_pct = profit_pct
 
         # ============================================
-        # KATMAN 1: GAP KORUMA (%-5 acil cikis)
+        # KATMAN 1: GAP KORUMA (%-3 acil cikis)
         # ============================================
-        if profit_pct < -5.0:
+        if profit_pct < -3.0:
             pnl = (profit_pct / 100) * trade.entry_price * trade.quantity
             return True, (
                 f"GAP_KORUMA (kayip %{profit_pct:.1f}) | PnL: ${pnl:.2f}"
@@ -651,8 +651,8 @@ class RiskManager:
 
     def calculate_position_size(self, balance: float, entry_price: float,
                                  stop_price: float, allocation_pct: int) -> float:
-        """Sabit $20 marjin x 20x = $400 notional. Kasa $150 icin 7 islem * $20 = $140."""
-        margin_per_trade = 20.0
+        """Sabit $100 marjin x 20x = $2000 notional. Kasa $1000 icin 10 islem * $100."""
+        margin_per_trade = 100.0
         notional = margin_per_trade * config.DEFAULT_LEVERAGE
 
         if entry_price <= 0:

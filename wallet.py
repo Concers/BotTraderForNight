@@ -3,11 +3,11 @@ from __future__ import annotations
 Sanal Kasa Sistemi - Gercek para takibi.
 
 Kurallar:
-  - Baslangic: $150
-  - Her islem: $25 marjin x 20x = $500 notional
-  - Islem acildiginda kasadan $25 ayrilir
-  - Islem kapatildiginda $25 + PnL kasaya doner
-  - Kasa < $25 ise yeni islem acilamaz
+  - Baslangic: $1000
+  - Her islem: $100 marjin x 20x = $2000 notional
+  - Islem acildiginda kasadan $100 ayrilir
+  - Islem kapatildiginda $100 + PnL kasaya doner
+  - Kasa < $100 ise yeni islem acilamaz
 """
 
 import json
@@ -21,8 +21,8 @@ logger = setup_logger("Wallet")
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 WALLET_FILE = os.path.join(DATA_DIR, "wallet.json")
 
-INITIAL_BALANCE = 150.0
-MARGIN_PER_TRADE = 25.0
+INITIAL_BALANCE = 1000.0
+MARGIN_PER_TRADE = 100.0
 LEVERAGE = 20
 
 
@@ -33,15 +33,19 @@ def _ensure_dir():
 class Wallet:
     """Gercek kasa takibi."""
 
-    def __init__(self):
+    def __init__(self, wallet_file: str = WALLET_FILE,
+                 initial_balance: float = INITIAL_BALANCE,
+                 leverage: int = LEVERAGE):
+        self.wallet_file = wallet_file
+        self.leverage = leverage
         _ensure_dir()
-        if os.path.exists(WALLET_FILE):
-            with open(WALLET_FILE, "r") as f:
+        if os.path.exists(self.wallet_file):
+            with open(self.wallet_file, "r") as f:
                 self.data = json.load(f)
         else:
             self.data = {
-                "initial_balance": INITIAL_BALANCE,
-                "balance": INITIAL_BALANCE,
+                "initial_balance": initial_balance,
+                "balance": initial_balance,
                 "reserved": 0.0,  # Acik islemlere ayrilan marjin
                 "total_pnl": 0.0,
                 "total_trades": 0,
@@ -55,7 +59,7 @@ class Wallet:
 
     def _save(self):
         self.data["last_updated"] = tr_now_iso()
-        with open(WALLET_FILE, "w") as f:
+        with open(self.wallet_file, "w") as f:
             json.dump(self.data, f, indent=2, default=str)
 
     @property
@@ -79,7 +83,7 @@ class Wallet:
         return True
 
     def open_trade(self, symbol: str, side: str, entry_price: float):
-        """Islem acildiginda $50 marjin ayir."""
+        """Islem acildiginda $100 marjin ayir."""
         if not self.can_open_trade():
             return False
 
@@ -104,10 +108,12 @@ class Wallet:
         return True
 
     def close_trade(self, symbol: str, side: str, entry_price: float,
-                    close_price: float, reason: str):
+                    close_price: float, reason: str,
+                    leverage: int | None = None):
         """
         Islem kapatildiginda PnL hesapla ve kasaya ekle.
-        Marjin ($50) + PnL kasaya doner.
+        Marjin ($100) + PnL kasaya doner.
+        leverage None ise wallet'in kendi leverage'i kullanilir.
         """
         # PnL hesapla
         if side == "BUY":
@@ -115,8 +121,9 @@ class Wallet:
         else:  # SHORT: fiyat dustuyse kar
             pnl_pct = ((entry_price - close_price) / entry_price) * 100
 
-        # Notional bazli PnL ($1000 notional)
-        notional = MARGIN_PER_TRADE * LEVERAGE
+        # Notional bazli PnL — pozisyonun kaldiraci (varsa) yoksa cuzdanin kaldiraci
+        lev = leverage if leverage is not None else self.leverage
+        notional = MARGIN_PER_TRADE * lev
         pnl_dollar = (pnl_pct / 100) * notional
 
         # Kasayi guncelle

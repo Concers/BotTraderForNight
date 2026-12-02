@@ -144,6 +144,38 @@ class TradeJournal:
             self.data["scans"] = self.data["scans"][-500:]
         self._save()
 
+    def get_similar_trades(self, symbol: str, side: str, days: int = 30) -> dict:
+        """Ayni sembol + ayni yon, son N gunde kapanmis islemler."""
+        from datetime import timedelta
+        cutoff = datetime.now() - timedelta(days=days)
+        matches = []
+        for t in self.data["trades"]:
+            if t["symbol"] != symbol or t["side"] != side:
+                continue
+            if t["status"] != "CLOSED":
+                continue
+            try:
+                ct = datetime.fromisoformat(t["close_time"])
+            except Exception:
+                continue
+            if ct < cutoff:
+                continue
+            matches.append(t)
+        if not matches:
+            return {"count": 0, "wins": 0, "losses": 0, "win_rate": 0.0,
+                    "avg_pnl_pct": 0.0, "avg_pnl_usd": 0.0}
+        wins = [t for t in matches if (t["pnl"] or 0) > 0]
+        avg_pct = sum((t["pnl_pct"] or 0) for t in matches) / len(matches)
+        avg_usd = sum((t["pnl"] or 0) for t in matches) / len(matches)
+        return {
+            "count": len(matches),
+            "wins": len(wins),
+            "losses": len(matches) - len(wins),
+            "win_rate": round(len(wins) / len(matches) * 100, 1),
+            "avg_pnl_pct": round(avg_pct, 2),
+            "avg_pnl_usd": round(avg_usd, 2),
+        }
+
     def get_summary(self) -> dict:
         """Gunluk ozet."""
         trades = self.data["trades"]
@@ -197,17 +229,22 @@ class CoinLists:
             self.data["stats"][symbol] = {
                 "trades": 0, "wins": 0, "losses": 0,
                 "total_pnl": 0, "last_trade": None,
+                "consec_losses": 0,
             }
 
         s = self.data["stats"][symbol]
         s["trades"] += 1
         s["total_pnl"] = round(s["total_pnl"] + pnl, 2)
         s["last_trade"] = tr_now_iso()
+        # v2: art arda kayip sayaci (eski kayitlarda yoksa olustur)
+        s.setdefault("consec_losses", 0)
 
         if pnl > 0:
             s["wins"] += 1
+            s["consec_losses"] = 0
         else:
             s["losses"] += 1
+            s["consec_losses"] += 1
 
         # Otomatik whitelist/blacklist
         # 3+ islem ve %70+ win rate -> whitelist
@@ -220,14 +257,26 @@ class CoinLists:
             self.data["blacklist"].pop(symbol, None)
             logger.info(f"WHITELIST: {symbol} eklendi ({s['wins']}/{s['trades']} win)")
 
-        # 3+ islem ve %70+ loss rate -> blacklist
-        if s["trades"] >= 3 and (s["losses"] / s["trades"]) >= 0.7:
+        # v2: 2 art arda kayip VEYA 3+ islem ve %70+ loss rate -> blacklist
+        should_blacklist = False
+        bl_reason = ""
+        if s["consec_losses"] >= 2:
+            should_blacklist = True
+            bl_reason = (
+                f"2+ art arda kayip ({s['consec_losses']}x) | "
+                f"Toplam: {s['losses']}/{s['trades']} | PnL: ${s['total_pnl']}"
+            )
+        elif s["trades"] >= 3 and (s["losses"] / s["trades"]) >= 0.7:
+            should_blacklist = True
+            bl_reason = f"Loss rate: {s['losses']}/{s['trades']} | PnL: ${s['total_pnl']}"
+
+        if should_blacklist:
             self.data["blacklist"][symbol] = {
-                "reason": f"Loss rate: {s['losses']}/{s['trades']} | PnL: ${s['total_pnl']}",
+                "reason": bl_reason,
                 "added": tr_now_iso(),
             }
             self.data["whitelist"].pop(symbol, None)
-            logger.info(f"BLACKLIST: {symbol} eklendi ({s['losses']}/{s['trades']} loss)")
+            logger.info(f"BLACKLIST: {symbol} eklendi ({bl_reason})")
 
         self._save()
 

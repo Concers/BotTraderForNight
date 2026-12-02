@@ -611,13 +611,13 @@ class MarketScanner:
                 f"\n🔴 <b>EN YUKSEK POZITIF</b>\n"
                 f"<i>(Longlar oduyor · SHORT'a uygun)</i>"
             )
-            lines.append("<code> #  Coin           Funding</code>")
-            lines.append("<code>───────────────────────────</code>")
             for i, c in enumerate(positives, 1):
                 coin = c.symbol.replace("USDT", "")
+                url = f"https://www.binance.com/en/futures/{c.symbol}"
                 f_pct = c.funding_rate * 100
                 lines.append(
-                    f"<code>{i:2d}  {coin:12s}  %{f_pct:+.4f}</code>"
+                    f"{i:2d}. <a href=\"{url}\"><b>{coin}</b></a> · "
+                    f"<code>%{f_pct:+.4f}</code>"
                 )
 
         # 🟢 EN NEGATIF (LONG firsati)
@@ -626,27 +626,31 @@ class MarketScanner:
                 f"\n🟢 <b>EN NEGATIF</b>\n"
                 f"<i>(Shortlar oduyor · LONG'a uygun)</i>"
             )
-            lines.append("<code> #  Coin           Funding</code>")
-            lines.append("<code>───────────────────────────</code>")
             for i, c in enumerate(negatives, 1):
                 coin = c.symbol.replace("USDT", "")
+                url = f"https://www.binance.com/en/futures/{c.symbol}"
                 f_pct = c.funding_rate * 100
                 lines.append(
-                    f"<code>{i:2d}  {coin:12s}  %{f_pct:+.4f}</code>"
+                    f"{i:2d}. <a href=\"{url}\"><b>{coin}</b></a> · "
+                    f"<code>%{f_pct:+.4f}</code>"
                 )
 
         # CIKARIM
         lines.append(f"\n💡 <b>YORUMLAR</b>")
         if positives:
             top_pos = positives[0]
+            pos_url = f"https://www.binance.com/en/futures/{top_pos.symbol}"
             lines.append(
-                f"• En kalabalik LONG: <b>{top_pos.symbol.replace('USDT','')}</b> "
+                f"• En kalabalik LONG: "
+                f"<a href=\"{pos_url}\"><b>{top_pos.symbol.replace('USDT','')}</b></a> "
                 f"(%{top_pos.funding_rate*100:+.4f}) → SHORT firsati olabilir"
             )
         if negatives:
             top_neg = negatives[0]
+            neg_url = f"https://www.binance.com/en/futures/{top_neg.symbol}"
             lines.append(
-                f"• En kalabalik SHORT: <b>{top_neg.symbol.replace('USDT','')}</b> "
+                f"• En kalabalik SHORT: "
+                f"<a href=\"{neg_url}\"><b>{top_neg.symbol.replace('USDT','')}</b></a> "
                 f"(%{top_neg.funding_rate*100:+.4f}) → LONG firsati olabilir"
             )
 
@@ -714,6 +718,7 @@ class MarketScanner:
             lines.append(f"\n⬆️ <b>LONG ADAYLARI ({len(top_longs)})</b>")
             for c in top_longs:
                 coin = c.symbol.replace("USDT", "")
+                url = f"https://www.binance.com/en/futures/{c.symbol}"
                 tracked_tag = "🔄" if c.previously_tracked == "long" else ""
                 decay_tag = "⚠️" if c.rsi_slope_3m < -3 else ""
                 corr_tag = "⭐" if c.correlation_tag == "GERCEK" else (
@@ -721,7 +726,8 @@ class MarketScanner:
                 )
                 f_pct = c.funding_rate * 100
                 lines.append(
-                    f"  {tracked_tag}{decay_tag}{corr_tag}{coin:8s} "
+                    f"  {tracked_tag}{decay_tag}{corr_tag}"
+                    f"<a href=\"{url}\"><b>{coin}</b></a> · "
                     f"LongS:{c.long_score} M:{c.long_momentum:.0f} "
                     f"RSI:{c.rsi:.0f}({c.rsi_slope_3m:+.1f}) "
                     f"RS:{c.relative_strength:+.1f} F:%{f_pct:+.3f}"
@@ -733,6 +739,7 @@ class MarketScanner:
             lines.append(f"\n⬇️ <b>SHORT ADAYLARI ({len(top_shorts)})</b>")
             for c in top_shorts:
                 coin = c.symbol.replace("USDT", "")
+                url = f"https://www.binance.com/en/futures/{c.symbol}"
                 tracked_tag = "🔄" if c.previously_tracked == "short" else ""
                 decay_tag = "⚠️" if c.rsi_slope_3m > 3 else ""
                 corr_tag = "⭐" if c.correlation_tag == "GERCEK" else (
@@ -740,7 +747,8 @@ class MarketScanner:
                 )
                 f_pct = c.funding_rate * 100
                 lines.append(
-                    f"  {tracked_tag}{decay_tag}{corr_tag}{coin:8s} "
+                    f"  {tracked_tag}{decay_tag}{corr_tag}"
+                    f"<a href=\"{url}\"><b>{coin}</b></a> · "
                     f"ShortS:{c.short_score} M:{c.short_momentum:.0f} "
                     f"RSI:{c.rsi:.0f}({c.rsi_slope_3m:+.1f}) "
                     f"RS:{c.relative_strength:+.1f} F:%{f_pct:+.3f}"
